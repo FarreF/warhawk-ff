@@ -1,0 +1,14 @@
+{
+  "name": "warhawk-ff",
+  "version": "0.1.0",
+  "description": "Warhawk-inspired multiplayer aerial combat game",
+  "type": "module",
+  "scripts": {
+    "start": "node server/index.js",
+    "smoke": "node scripts/smoke.js"
+  },
+  "dependencies": {
+    "three": "^0.184.0",
+    "ws": "^8.21.0"
+  }
+}

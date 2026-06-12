@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <title>WARHAWK-FF</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <div id="hud" class="hidden">
+    <div id="crosshair">+</div>
+    <div id="lockring" class="hidden"></div>
+
+    <div id="bottomleft">
+      <div class="label">SKROV</div>
+      <div id="healthbar"><div id="healthfill"></div></div>
+      <div id="modeline"><span id="mode">FLYG</span> · <span id="speed">0</span> km/h</div>
+      <div id="throttlebar"><div id="throttlefill"></div></div>
+    </div>
+
+    <div id="bottomright">
+      <div class="label">ROBOT</div>
+      <div id="missileready">KLAR</div>
+    </div>
+
+    <canvas id="radar" width="170" height="170"></canvas>
+
+    <div id="killfeed"></div>
+    <div id="message" class="hidden"></div>
+
+    <table id="scoreboard" class="hidden">
+      <thead><tr><th>PILOT</th><th>POÄNG</th><th>DÖDA</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <div id="deathscreen" class="overlay hidden">
+    <h2 id="deathtext">NEDSKJUTEN</h2>
+    <p id="respawncount"></p>
+  </div>
+
+  <div id="menu" class="overlay">
+    <h1>WARHAWK<span>-FF</span></h1>
+    <p class="tagline">Luftstrid över ön — alla mot alla</p>
+    <input id="name" maxlength="16" placeholder="Ditt pilotnamn" autocomplete="off">
+    <button id="play">LYFT!</button>
+    <div id="controls">
+      <b>Styrning</b>
+      <ul>
+        <li><i>Mus</i> — styra / sikta (klicka för muslås)</li>
+        <li><i>Vänster musknapp</i> — kulspruta</li>
+        <li><i>Höger musknapp / E</i> — målsökande robot (sikta på fiende för låsning)</li>
+        <li><i>W / S</i> — gas (flyg) · framåt/bakåt (hover)</li>
+        <li><i>A / D</i> — roll (flyg) · sidled (hover)</li>
+        <li><i>F</i> — växla flygläge / hoverläge</li>
+        <li><i>Blanksteg / C</i> — stiga / sjunka i hoverläge</li>
+        <li><i>Skift</i> — boost</li>
+        <li><i>Tab</i> — poängtavla</li>
+      </ul>
+    </div>
+    <p id="menuerror" class="hidden"></p>
+  </div>
+
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>
