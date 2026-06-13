@@ -147,3 +147,47 @@ canvas.game { display: block; }
   font-size: 22px; color: #ffd24a; pointer-events: none; z-index: 15;
   opacity: 0; text-shadow: 0 0 4px #000;
 }
+
+#speedlines {
+  position: fixed; inset: 0; pointer-events: none; z-index: 14;
+  opacity: 0; transition: opacity 0.2s;
+  background:
+    radial-gradient(ellipse at center, transparent 32%, rgba(255, 255, 255, 0.16) 78%, rgba(180, 215, 255, 0.4) 100%);
+  mix-blend-mode: screen;
+}
+
+#controls .hint { margin-top: 8px; color: #ffb43c; font-size: 13px; }
+
+/* --- touch controls (mobile) --- */
+#touchui { display: none; }
+body.touch #touchui { display: block; }
+body.touch #controls { font-size: 12px; }
+
+#tstick {
+  position: fixed; left: 26px; bottom: 26px;
+  width: 150px; height: 150px; border-radius: 50%;
+  background: rgba(20, 44, 66, 0.35);
+  border: 2px solid rgba(110, 194, 255, 0.5);
+  z-index: 16; touch-action: none;
+}
+#tknob {
+  position: absolute; left: 50%; top: 50%;
+  width: 58px; height: 58px; margin: -29px 0 0 -29px;
+  border-radius: 50%; background: rgba(255, 180, 60, 0.7);
+  pointer-events: none;
+}
+#tbuttons {
+  position: fixed; right: 18px; bottom: 24px;
+  display: grid; grid-template-columns: repeat(3, 64px); gap: 10px;
+  z-index: 16;
+}
+.tbtn {
+  height: 64px; border-radius: 12px; font-size: 22px; font-weight: 700;
+  background: rgba(20, 44, 66, 0.55); color: #d8eefc;
+  border: 2px solid rgba(110, 194, 255, 0.45);
+  touch-action: none; -webkit-user-select: none; user-select: none;
+}
+.tbtn.held { background: rgba(255, 180, 60, 0.65); color: #1a1206; }
+.tbtn.tfire { background: rgba(200, 60, 40, 0.5); }
+.tbtn.tmissile { background: rgba(255, 120, 40, 0.45); }
+.tbtn.tboost, .tbtn.tmode { font-size: 13px; letter-spacing: 1px; }

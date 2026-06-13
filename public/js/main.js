@@ -1,12 +1,15 @@
 // Warhawk-FF client: rendering, prediction for the local ship, interpolation
-// for remote ships, lock-on logic and HUD. The server owns damage and score.
+// for remote ships, lock-on logic, HUD and game feel. The server owns damage
+// and score.
 
 import * as THREE from '/vendor/three.module.js';
 import { WORLD } from '/shared/world.js';
 import { Input } from './input.js';
+import { Touch } from './touch.js';
+import { Controls } from './controls.js';
 import { Net } from './net.js';
 import { LocalShip } from './flight.js';
-import { makeShipMesh, makeMissileMesh, animateShip, shipColor } from './ships.js';
+import { makeShipMesh, makeMissileMesh, animateShip } from './ships.js';
 import { buildWorld } from './terrain.js';
 import { Effects } from './effects.js';
 import { Hud } from './hud.js';
@@ -22,6 +25,7 @@ document.body.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.5, 6000);
+const BASE_FOV = 72;
 camera.position.set(0, 300, 400);
 
 addEventListener('resize', () => {
@@ -30,38 +34,46 @@ addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
 });
 
-buildWorld(scene);
+const world = buildWorld(scene);
 
 // --- game objects -------------------------------------------------------------
 
 const input = new Input(renderer.domElement);
+const touch = new Touch();
+const controls = new Controls(input, touch);
 const net = new Net();
 const hud = new Hud();
 const sfx = new Sfx();
 const effects = new Effects(scene);
 const ship = new LocalShip();
 
+const speedlines = document.createElement('div');
+speedlines.id = 'speedlines';
+document.body.appendChild(speedlines);
+
 let myMesh = null;
-let myInfo = null; // my entry in the latest snapshot
-const remotes = new Map(); // id -> { mesh, buf: [{at, p, q}], data }
-const missileMeshes = new Map(); // id -> { mesh, data, smokeAcc }
+let myInfo = null;
+const remotes = new Map();
+const missileMeshes = new Map();
 let latestSnap = null;
 let joined = false;
 let dead = { active: false, until: 0, text: '' };
+let shake = 0;
 
 const SNAP_INTERVAL = 1 / 15;
-const names = new Map(); // id -> name (survives leave for killfeed)
+const names = new Map();
 
-// lock-on state
+// lock-on
 let lockTargetId = null;
 let lockTimer = 0;
 let lockedPlayed = false;
 let lockTickAcc = 0;
 
-// fire state
+// fire / sync
 let mgWasOn = false;
 let mgTracerAcc = 0;
 let stateAcc = 0;
+let trailAcc = 0;
 
 // scratch
 const _v1 = new THREE.Vector3();
@@ -69,6 +81,7 @@ const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
 const _q1 = new THREE.Quaternion();
 const _e1 = new THREE.Euler();
+const _engineOff = new THREE.Vector3(0, 0, 6);
 
 // --- menu / join ----------------------------------------------------------------
 
@@ -86,7 +99,9 @@ function join() {
   const name = nameInput.value.trim() || 'Pilot';
   localStorage.setItem('whff-name', name);
   sfx.init();
+  sfx.resume();
   sfx.startEngine();
+  sfx.startMusic();
   menuError.classList.add('hidden');
   net.connect(name);
 }
@@ -97,15 +112,11 @@ net.onWelcome = () => {
   hud.show(true);
   myMesh = makeShipMesh(net.id);
   scene.add(myMesh);
-  renderer.domElement.requestPointerLock();
+  if (!touch.enabled) renderer.domElement.requestPointerLock();
 };
 
 net.onClose = () => {
-  if (!joined) {
-    menuError.textContent = 'Kunde inte ansluta till servern.';
-  } else {
-    menuError.textContent = 'Anslutningen till servern bröts.';
-  }
+  menuError.textContent = joined ? 'Anslutningen till servern bröts.' : 'Kunde inte ansluta till servern.';
   menuError.classList.remove('hidden');
   joined = false;
   hud.show(false);
@@ -128,7 +139,7 @@ net.onSnapshot = (snap) => {
     seen.add(p.id);
     let r = remotes.get(p.id);
     if (!r) {
-      r = { mesh: makeShipMesh(p.id), buf: [], data: p, tracerAcc: 0 };
+      r = { mesh: makeShipMesh(p.id), buf: [], data: p, tracerAcc: 0, trailAcc: 0 };
       scene.add(r.mesh);
       remotes.set(p.id, r);
     }
@@ -143,7 +154,6 @@ net.onSnapshot = (snap) => {
     }
   }
 
-  // missiles
   const seenM = new Set();
   for (const m of snap.missiles) {
     seenM.add(m.id);
@@ -176,6 +186,7 @@ function handleEvent(ev) {
       if (ev.target === net.id) {
         hud.damageFlash();
         sfx.burst({ freq: 500, dur: 0.1, vol: 0.1 });
+        shake = Math.min(1.4, shake + 0.5);
       }
       if (ev.shooter === net.id) {
         hud.hitmarker();
@@ -185,7 +196,11 @@ function handleEvent(ev) {
     case 'boom': {
       _v1.set(ev.p.x, ev.p.y, ev.p.z);
       effects.explosion(_v1, ev.big);
-      if (ship.alive && _v1.distanceTo(ship.pos) < 900) sfx.boom(ev.big);
+      if (ship.alive) {
+        const d = _v1.distanceTo(ship.pos);
+        if (d < 900) sfx.boom(ev.big);
+        if (d < 160) shake = Math.min(2, shake + (1 - d / 160) * 1.6);
+      }
       break;
     }
     case 'kill': {
@@ -200,6 +215,7 @@ function handleEvent(ev) {
       effects.explosion(_v1, true);
       if (ev.victim === net.id) {
         ship.alive = false;
+        shake = 2;
         dead.active = true;
         dead.until = performance.now() / 1000 + WORLD.respawnDelay;
         dead.text =
@@ -314,9 +330,17 @@ function frame() {
   const dt = Math.min(0.05, t - lastT);
   lastT = t;
 
+  world.update(dt, camera);
+
   if (joined) {
-    // one-shot keys
+    const ctrl = controls.sample(dt);
+
+    // keyboard one-shots
     for (const code of input.consumeToggles()) {
+      if (code === 'KeyM') {
+        hud.message(sfx.toggleMute() ? 'LJUD AV' : 'LJUD PÅ', 900);
+        continue;
+      }
       if (!ship.alive) continue;
       if (code === 'KeyF') {
         ship.toggleMode();
@@ -328,21 +352,25 @@ function frame() {
       input.mouseRight = false;
       fireMissile();
     }
+    if (ctrl.modeToggle && ship.alive) {
+      ship.toggleMode();
+      hud.message(ship.mode === 'hover' ? 'HOVERLÄGE' : 'FLYGLÄGE', 900);
+    }
+    if (ctrl.missile) fireMissile();
 
     // local flight
-    if (ship.alive && input.locked) {
-      const crash = ship.update(dt, input);
+    if (ship.alive && ctrl.active) {
+      const crash = ship.update(dt, ctrl);
       if (crash) {
         net.send({ t: 'crash' });
         effects.explosion(ship.pos, true);
         sfx.boom(true);
+        shake = 2;
       }
-    } else {
-      input.consumeMouse();
     }
 
     // machine gun
-    const mgOn = ship.alive && input.locked && input.mouseLeft;
+    const mgOn = ship.alive && ctrl.active && ctrl.fire;
     ship.forward(_v1);
     if (mgOn !== mgWasOn) {
       mgWasOn = mgOn;
@@ -354,6 +382,7 @@ function frame() {
         mgTracerAcc -= 1;
         _v2.copy(ship.pos).addScaledVector(_v1, 12);
         effects.tracer(_v2, _v1, WORLD.mg.speed);
+        effects.muzzle(_v2, _v1);
         sfx.gun();
       }
     } else {
@@ -370,14 +399,26 @@ function frame() {
       }
     }
 
+    // engine contrails
+    if (ship.alive) {
+      trailAcc += dt;
+      const interval = ship.boost ? 0.03 : 0.07;
+      if (ship.speed > 60 && trailAcc >= interval) {
+        trailAcc = 0;
+        _v2.copy(_engineOff).applyQuaternion(ship.quat).add(ship.pos);
+        effects.contrail(_v2, ship.boost);
+      }
+    }
+
     updateLock(dt);
     updateRemotes(t);
     updateMissiles(dt);
     updateMyMesh(dt);
-    updateCamera(dt);
-    updateHud(dt, t);
+    updateCamera(dt, ctrl);
+    updateHud(dt, t, ctrl);
   }
 
+  if (shake > 0) shake = Math.max(0, shake - dt * 3);
   effects.update(dt);
   hud.update(dt);
   renderer.render(scene, camera);
@@ -408,9 +449,9 @@ function updateRemotes(t) {
     _q1.set(a.q[0], a.q[1], a.q[2], a.q[3]);
     r.mesh.quaternion.set(b.q[0], b.q[1], b.q[2], b.q[3]);
     r.mesh.quaternion.slerp(_q1, 1 - k).normalize();
-    animateShip(r.mesh, Math.hypot(r.data.v.x, r.data.v.y, r.data.v.z), 0);
+    const spd = Math.hypot(r.data.v.x, r.data.v.y, r.data.v.z);
+    animateShip(r.mesh, spd, 0);
 
-    // remote tracer fire
     if (r.data.alive && r.data.mg) {
       r.tracerAcc += SNAP_INTERVAL / 4;
       if (r.tracerAcc >= 1 / WORLD.mg.rate) {
@@ -418,6 +459,14 @@ function updateRemotes(t) {
         _v1.set(0, 0, -1).applyQuaternion(r.mesh.quaternion);
         _v2.copy(r.mesh.position).addScaledVector(_v1, 12);
         effects.tracer(_v2, _v1, WORLD.mg.speed);
+      }
+    }
+    if (r.data.alive && spd > 90) {
+      r.trailAcc += SNAP_INTERVAL / 4;
+      if (r.trailAcc >= 0.07) {
+        r.trailAcc = 0;
+        _v2.copy(_engineOff).applyQuaternion(r.mesh.quaternion).add(r.mesh.position);
+        effects.contrail(_v2, spd > 150);
       }
     }
   }
@@ -434,9 +483,9 @@ function updateMissiles(dt) {
       mm.mesh.lookAt(_v3);
     }
     mm.smokeAcc += dt;
-    if (mm.smokeAcc > 0.05) {
+    if (mm.smokeAcc > 0.04) {
       mm.smokeAcc = 0;
-      effects.puff(mm.mesh.position, 2.5, 1.1);
+      effects.puff(mm.mesh.position, 2.4, 1.0);
     }
   }
 }
@@ -447,13 +496,13 @@ function updateMyMesh(dt) {
   if (!ship.alive) return;
   myMesh.position.copy(ship.pos);
   myMesh.quaternion.copy(ship.quat);
-  animateShip(myMesh, ship.speed, dt);
+  animateShip(myMesh, ship.boost ? 200 : ship.speed, dt);
   if (myInfo && myInfo.prot) {
     myMesh.visible = Math.floor(performance.now() / 125) % 2 === 0;
   }
 }
 
-function updateCamera(dt) {
+function updateCamera(dt, ctrl) {
   if (ship.alive) {
     const back = ship.mode === 'hover' ? 13 : 16;
     _v1.set(0, 4.5, back).applyQuaternion(ship.quat).add(ship.pos);
@@ -461,20 +510,40 @@ function updateCamera(dt) {
     ship.forward(_v2);
     _v3.copy(ship.pos).addScaledVector(_v2, 60);
     camera.lookAt(_v3);
+
+    // boost FOV kick
+    const targetFov = ship.boost ? 86 : BASE_FOV;
+    if (Math.abs(camera.fov - targetFov) > 0.05) {
+      camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 5);
+      camera.updateProjectionMatrix();
+    }
   } else {
-    // slow orbit while waiting to respawn
-    const t = performance.now() / 1000;
-    _v1.set(ship.pos.x + Math.cos(t * 0.5) * 60, ship.pos.y + 25, ship.pos.z + Math.sin(t * 0.5) * 60);
+    const tt = performance.now() / 1000;
+    _v1.set(ship.pos.x + Math.cos(tt * 0.5) * 60, ship.pos.y + 25, ship.pos.z + Math.sin(tt * 0.5) * 60);
     camera.position.lerp(_v1, 1 - Math.exp(-dt * 2));
     camera.lookAt(ship.pos);
   }
+
+  if (shake > 0.01) {
+    camera.rotation.x += (Math.random() - 0.5) * shake * 0.05;
+    camera.rotation.y += (Math.random() - 0.5) * shake * 0.05;
+    camera.rotation.z += (Math.random() - 0.5) * shake * 0.04;
+  }
 }
 
-function updateHud(dt, t) {
+function updateHud(dt, t, ctrl) {
   const hp = myInfo ? myInfo.hp : 100;
   hud.setStatus(hp, ship.mode, ship.speed * 3.6, ship.throttle, ship.boost);
   hud.setMissile(myInfo ? myInfo.mr : 0);
-  sfx.setEngine(ship.speed, ship.alive);
+  sfx.setEngine(ship.boost ? 180 : ship.speed, ship.alive);
+
+  // speed lines
+  let sl = 0;
+  if (ship.alive) {
+    if (ship.boost) sl = 0.5;
+    else sl = THREE.MathUtils.clamp((ship.speed - 110) / 90, 0, 0.3);
+  }
+  speedlines.style.opacity = sl.toFixed(2);
 
   if (latestSnap) {
     hud.scoreboard(latestSnap.players, net.id, input.down('Tab'));
@@ -484,7 +553,6 @@ function updateHud(dt, t) {
       latestSnap.players.filter((p) => p.id !== net.id)
     );
 
-    // incoming missile warning
     if (ship.alive && latestSnap.missiles.some((m) => m.tgt === net.id)) {
       hud.message('⚠ ROBOT PÅ INGÅNG ⚠', 300);
     } else if (ship.outOfBounds && ship.alive) {
@@ -497,7 +565,7 @@ function updateHud(dt, t) {
     document.getElementById('respawncount').textContent = `Ny start om ${left.toFixed(1)} s`;
   }
 
-  if (joined && ship.alive && !input.locked) {
+  if (joined && ship.alive && !ctrl.active && !touch.enabled) {
     hud.message('Klicka för muslås', 300);
   }
 }
